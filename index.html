@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ruang Podcast</title>
+<style>
+:root{color-scheme:dark}*{box-sizing:border-box}body{margin:0;background:#101820;color:#f4f7f8;font:16px system-ui,sans-serif}
+main{max-width:620px;margin:auto;padding:22px}.card{background:#1d2b36;border:1px solid #344754;border-radius:18px;padding:18px;margin:14px 0}
+h1{margin:0;color:#42d6b5;font-size:26px}.muted{color:#b9c7ce;font-size:14px}.field{width:100%;padding:14px;border-radius:10px;border:1px solid #536875;background:#101820;color:white;font-size:16px;margin:7px 0 13px}
+button{border:0;border-radius:10px;padding:13px 15px;font-weight:700;background:#42d6b5;color:#102027;margin:4px 3px 4px 0;font-size:15px}button.secondary{background:#354956;color:white}button:disabled{opacity:.45}
+.status{padding:12px;background:#101820;border-radius:10px;color:#b9c7ce}.pill{display:inline-block;border-radius:20px;padding:5px 10px;background:#29443f;color:#8df2d7;font-size:12px}
+.row{display:flex;gap:8px;flex-wrap:wrap}.row button{flex:1}.hidden{display:none}
+</style>
+</head>
+<body><main>
+<div class="card">
+ <div class="pill">PODCAST SUARA • 2 PESERTA</div>
+ <h1>Ruang Podcast</h1>
+ <p class="muted">Buat ruang atau gabung dengan kode yang sama. Gunakan headphone untuk mengurangi gema.</p>
+ <label for="name">Nama peserta</label><input class="field" id="name" maxlength="24" placeholder="Nama Anda">
+ <label for="room">Kode ruangan</label><input class="field" id="room" maxlength="24" placeholder="contoh: AGUNG01">
+ <div class="row"><button id="host">BUAT RUANG</button><button id="join" class="secondary">GABUNG RUANG</button></div>
+ <p class="muted">Kedua peserta harus memasukkan kode ruangan yang sama.</p>
+</div>
+<div class="card">
+ <div class="status" id="status" role="status">Status: Belum terhubung</div>
+ <p id="roomInfo" class="muted"></p>
+ <div class="row">
+  <button id="mute" class="secondary" disabled>MIKROFON: AKTIF</button>
+  <button id="leave" class="secondary" disabled>KELUAR RUANG</button>
+ </div>
+ <p class="muted" id="peerInfo">Menunggu peserta lain.</p>
+ <audio id="remoteAudio" autoplay playsinline></audio>
+</div>
+<p class="muted">Catatan: perlu internet dan izin mikrofon. Layanan signaling PeerJS publik digunakan untuk menghubungkan panggilan; audio dikirim langsung antarperangkat melalui WebRTC.</p>
+</main>
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script>
+(()=> {
+ const $=id=>document.getElementById(id);
+ let peer=null, localStream=null, currentCall=null, isMuted=false, isHost=false;
+ const setStatus=s=>$('status').textContent='Status: '+s;
+ const clean=s=>s.trim().toUpperCase().replace(/[^A-Z0-9_-]/g,'').slice(0,20);
+ async function start(hostMode){
+   if(peer || localStream) await leave();
+   const name=$('name').value.trim() || 'Peserta';
+   const room=clean($('room').value);
+   if(!room){setStatus('Masukkan kode ruangan terlebih dahulu');return;}
+   if(!window.Peer){setStatus('Pustaka panggilan belum termuat. Periksa internet.');return;}
+   isHost=hostMode;
+   setStatus('Meminta izin mikrofon…');
+   try{localStream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true},video:false});}
+   catch(e){setStatus('Mikrofon tidak diizinkan atau tidak tersedia');return;}
+   const peerId='podcast-'+room.toLowerCase();
+   try{
+     peer=hostMode?new Peer(peerId):new Peer();
+     peer.on('open',id=>{
+       $('roomInfo').textContent='Kode ruang: '+room+' • Nama: '+name;
+       $('mute').disabled=false;$('leave').disabled=false;
+       if(hostMode){setStatus('Ruang dibuat. Menunggu peserta kedua…');$('peerInfo').textContent='Bagikan kode '+room+' kepada peserta kedua.';}
+       else {setStatus('Menghubungi ruang…');const call=peer.call(peerId,localStream,{metadata:{name}});attachCall(call);}
+     });
+     peer.on('call',call=>{if(hostMode && !currentCall){call.answer(localStream);attachCall(call);}});
+     peer.on('error',err=>{
+       if(err.type==='unavailable-id') setStatus('Kode ruang sudah dipakai. Coba kode lain atau gabung.');
+       else if(err.type==='peer-unavailable') setStatus('Ruang tidak ditemukan. Minta pembuat ruang membuka ruang lebih dulu.');
+       else setStatus('Koneksi bermasalah: '+err.type);
+     });
+     peer.on('disconnected',()=>setStatus('Koneksi signaling terputus'));
+   }catch(e){setStatus('Gagal memulai ruang');await leave();}
+ }
+ function attachCall(call){
+   currentCall=call;
+   call.on('stream',stream=>{$('remoteAudio').srcObject=stream;setStatus('Terhubung • suara aktif');$('peerInfo').textContent='Peserta lain telah bergabung.';});
+   call.on('close',()=>{currentCall=null;$('remoteAudio').srcObject=null;setStatus('Peserta lain terputus');});
+   call.on('error',()=>setStatus('Panggilan gagal. Coba masuk ulang.'));
+ }
+ async function leave(){
+   if(currentCall){try{currentCall.close()}catch(e){}currentCall=null;}
+   if(peer){try{peer.destroy()}catch(e){}peer=null;}
+   if(localStream){localStream.getTracks().forEach(t=>t.stop());localStream=null;}
+   $('remoteAudio').srcObject=null;$('mute').disabled=true;$('leave').disabled=true;
+   $('peerInfo').textContent='Menunggu peserta lain.';$('roomInfo').textContent='';
+   isMuted=false;$('mute').textContent='MIKROFON: AKTIF';setStatus('Keluar dari ruangan');
+ }
+ $('host').onclick=()=>start(true);
+ $('join').onclick=()=>start(false);
+ $('leave').onclick=leave;
+ $('mute').onclick=()=>{
+   if(!localStream)return;
+   isMuted=!isMuted;localStream.getAudioTracks().forEach(t=>t.enabled=!isMuted);
+   $('mute').textContent=isMuted?'MIKROFON: NONAKTIF':'MIKROFON: AKTIF';
+ };
+ window.addEventListener('beforeunload',leave);
+})();
+</script></body></html>
